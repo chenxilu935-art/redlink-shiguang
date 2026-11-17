@@ -1,0 +1,10 @@
+{
+  "id": "redlink-shiguang",
+  "name": "RedLink（拾光室适配版）",
+  "version": "1.5.2",
+  "description": "按批收录小红书收藏，保存本地图片，并支持补取当前笔记的媒体。",
+  "author": "laosaozi",
+  "authorUrl": "https://github.com/boaleiyt/redlink",
+  "minAppVersion": "1.4.0",
+  "isDesktopOnly": true
+}

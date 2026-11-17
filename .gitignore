@@ -1,0 +1,12 @@
+.obsidian/
+data.json
+.env
+.env.*
+*.local.json
+*.log
+*.tmp
+*.zip
+dist/
+vault/
+node_modules/
+小红书raw/
