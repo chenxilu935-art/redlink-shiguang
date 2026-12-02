@@ -427,10 +427,11 @@ function install(PluginClass, obsidian, Sign, Api, Writer, Settings) {
         new obsidian.Notice(error.message.startsWith("排除记录") ? error.message : "RedLink 无法读取本地收藏，请检查 Vault 后再试。");
       } finally { status.hide(); }
     };
+    let settingsTab;
     const login = async () => {
       if (this._inboxRunning || this._recoveringMedia) { new obsidian.Notice("请等待当前任务结束再登录。"); return; }
       const tab = new Settings(this.app, this);
-      tab.display = () => {};
+      tab.display = () => settingsTab?.display();
       try { await tab.openLogin(); }
       catch { this.openLoginModal(); }
     };
@@ -459,7 +460,7 @@ function install(PluginClass, obsidian, Sign, Api, Writer, Settings) {
     };
     this.addCommand({ id: "collect-new-favorites", name: "获取新收藏（最多20篇）", callback: collect });
     this.addCommand({ id: "login", name: "登录小红书", callback: login });
-    this.addCommand({ id: "recover-article-media", name: "补取当前文章的媒体", callback: async () => {
+    const recover = async () => {
       const status = new obsidian.Notice("正在检查当前文章的媒体…", 0);
       try {
         const result = await this.recoverActiveMedia();
@@ -472,8 +473,31 @@ function install(PluginClass, obsidian, Sign, Api, Writer, Settings) {
           ? message : "无法保存或检查媒体，请检查 Vault 后重试。");
       }
       finally { status.hide(); }
-    } });
+    };
+    this.addCommand({ id: "recover-article-media", name: "补取当前文章的媒体", callback: recover });
     this.addCommand({ id: "preview-title-renames", name: "恢复已保留笔记的标题（先预览）", callback: preview });
+    const plugin = this;
+    settingsTab = new class extends obsidian.PluginSettingTab {
+      display() {
+        const container = this.containerEl;
+        container.empty();
+        container.createEl("h2", { text: "RedLink（拾光室适配版）" });
+        new obsidian.Setting(container).setName("小红书账号")
+          .setDesc(plugin.settings.cookies ? "已保存登录信息。采集时会检查登录是否有效。" : "尚未登录。登录后可获取收藏。")
+          .addButton(button => button.setButtonText(plugin.settings.cookies ? "重新登录小红书" : "登录小红书")
+            .onClick(login));
+        new obsidian.Setting(container).setName("收藏目录").setDesc(ROOT);
+        new obsidian.Setting(container).setName("获取新收藏")
+          .setDesc("每批最多尝试 20 篇新收藏，保存到 Inbox。")
+          .addButton(button => button.setButtonText("获取新收藏（最多20篇）").onClick(collect));
+        new obsidian.Setting(container).setName("当前文章媒体")
+          .setDesc("打开 Inbox 或 Bookmarks 中的文章，再补取其待获取媒体。")
+          .addButton(button => button.setButtonText("补取当前文章的媒体").onClick(recover));
+        new obsidian.Setting(container).setName("媒体下载方式")
+          .setDesc("图文收藏保存正文图片；视频收藏先保存封面，视频由你主动补取。已有本地媒体会复用。");
+      }
+    }(this.app, this);
+    this.addSettingTab(settingsTab);
   };
 }
 

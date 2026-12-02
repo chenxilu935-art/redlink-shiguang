@@ -5,6 +5,7 @@ data.json
 *.local.json
 *.log
 *.tmp
+.tmp/
 *.zip
 dist/
 vault/

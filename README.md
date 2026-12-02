@@ -4,8 +4,8 @@
 
 ## 安装与使用
 
-1. 从 [v1.5.2 发布页](https://github.com/chenxilu935-art/redlink-shiguang/releases/tag/v1.5.2) 下载安装 ZIP。解压到目标 Vault 的 `.obsidian/plugins/redlink-shiguang/`，在桌面 Obsidian 的「第三方插件」中启用。
-2. 从命令面板运行「登录小红书」，再运行「获取新收藏（最多20篇）」。
+1. 从 [最新发布页](https://github.com/chenxilu935-art/redlink-shiguang/releases/latest) 下载安装 ZIP。解压到目标 Vault 的 `.obsidian/plugins/redlink-shiguang/`，在桌面 Obsidian 的「第三方插件」中启用。
+2. 点击插件齿轮进入原生设置，也可从命令面板运行「登录小红书」和「获取新收藏（最多20篇）」。
 3. 收藏写入 `小红书raw/RedNote/Inbox`，本地媒体使用 `小红书raw/RedNote/Cache`。打开 Inbox 或 Bookmarks 中的文章后，可用「补取当前文章的媒体」获取待下载内容。
 
 ## 源码与验证
@@ -15,7 +15,7 @@
 ```sh
 node redlink-shiguang/build.cjs
 node --check redlink-shiguang/main.js
-node --test tests/test-stage1.cjs tests/test-stage2.cjs
+node --test tests/test-stage1.cjs tests/test-stage2.cjs tests/test-settings.cjs
 ```
 
 `redlink/main.js` 是此版本构建锁定的 RedLink 选择性收录开发基线。构建脚本先校验该文件的哈希，再将拾光室适配代码打包为 `redlink-shiguang/main.js`。测试使用虚构文章和内存 Vault。
