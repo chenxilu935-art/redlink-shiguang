@@ -22,8 +22,8 @@ function inline(filename, name) {
     " = (() => {\nconst module = { exports: {} };\n" + source + "\nreturn module.exports;\n})();\n";
 }
 replace(main.slice(0, main.indexOf("// REDLINK_SELECTOR_END") + "// REDLINK_SELECTOR_END".length),
-  inline("media-stage2.cjs", "ShiguangMedia") + inline("inbox.cjs", "ShiguangInbox"));
-replace("RedLinkSelector.install($t,f.Modal);", "ShiguangInbox.install($t,f,vt,mt,kt,jt);");
+  inline("media-stage2.cjs", "ShiguangMedia") + inline("albums.cjs", "ShiguangAlbums") + inline("inbox.cjs", "ShiguangInbox"));
+replace("RedLinkSelector.install($t,f.Modal);", "ShiguangInbox.install($t,f,vt,mt,kt,jt,ShiguangAlbums);");
 const startup = main.indexOf("async onload(){this._loginTimers=[]");
 const unload = main.indexOf("onunload(){this._loginTimers", startup);
 replace(main.slice(startup, unload), "async onload(){}");
@@ -46,4 +46,5 @@ replace('if(options.noOverwrite){if(await this.vault.adapter.exists(M))return fa
 replace('a=n.type==="video"?XhsVideoUrl(n):"";', 'a=n.type==="video"||n.video?XhsVideoUrl(n):"";');
 replace('xsecToken:n.xsec_token??"",videoUrl:a', 'xsecToken:n.xsec_token??"",videoUrl:a,videoDeclared:n.type==="video"||!!n.video,videoResourceId:n.video?.video_id??n.video?.videoId??n.video?.id??n.video?.consumer?.origin_video_key??n.video_id??null,videoCover:RedLinkMedia.coverFromRaw({cover:n.video?.cover??n.video?.image??n.video?.poster},[])');
 replace('RedLinkMedia.install($t);', '// Media is refreshed through the active-note command.');
+main += "\n" + inline("album-api.cjs", "ShiguangAlbumApi") + "\nShiguangAlbumApi.install(mt, at);\n";
 fs.writeFileSync(path.join(here, "main.js"), main);

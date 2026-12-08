@@ -102,7 +102,7 @@ function stopForAccountChange(result) {
 }
 
 async function run(plugin, parseYaml, onProgress = () => {}) {
-  if (plugin._inboxRunning) throw new Error("已有收藏批次正在运行。");
+  if (plugin._inboxRunning || plugin._albumRunning) throw new Error("已有收藏批次或专辑任务正在运行。");
   plugin._inboxRunning = true;
   const result = { source: SOURCE, checked: 0, attempted: 0, imported: [], skipped: [], failures: [], stop: "end" };
   const update = () => onProgress(result);
@@ -303,7 +303,7 @@ async function findRecoveryDetail(plugin, id, current) {
 }
 
 async function recoverActiveMedia(plugin, parseYaml) {
-  if (plugin._inboxRunning || plugin._recoveringMedia) throw new Error("已有收藏或媒体任务正在运行。");
+  if (plugin._inboxRunning || plugin._recoveringMedia || plugin._albumRunning) throw new Error("已有收藏或媒体任务正在运行。");
   plugin._recoveringMedia = true;
   try {
     const file = plugin.app.workspace.getActiveFile();
@@ -394,16 +394,16 @@ async function applyTitleRenames(plugin, parseYaml, plan) {
   return { renamed, skipped };
 }
 
-function install(PluginClass, obsidian, Sign, Api, Writer, Settings) {
+function install(PluginClass, obsidian, Sign, Api, Writer, Settings, Albums) {
   PluginClass.prototype.runInboxCollection = function ({ onProgress } = {}) {
-    if (this._recoveringMedia) throw new Error("已有媒体任务正在运行。");
+    if (this._recoveringMedia || this._albumRunning) throw new Error("已有媒体或专辑任务正在运行。");
     return run(this, obsidian.parseYaml, onProgress);
   };
   PluginClass.prototype.recoverActiveMedia = function () { return recoverActiveMedia(this, obsidian.parseYaml); };
   PluginClass.prototype.previewTitleRenames = function () { return previewTitleRenames(this, obsidian.parseYaml); };
   PluginClass.prototype.applyTitleRenames = function (plan) { return applyTitleRenames(this, obsidian.parseYaml, plan); };
   const unload = PluginClass.prototype.onunload;
-  PluginClass.prototype.onunload = function () { this._inboxUnloaded = true; unload.call(this); };
+  PluginClass.prototype.onunload = function () { this._inboxUnloaded = true; this._albumCancel = true; unload.call(this); };
   PluginClass.prototype.onload = async function () {
     this._inboxUnloaded = false;
     this._loginTimers = [];
@@ -413,7 +413,7 @@ function install(PluginClass, obsidian, Sign, Api, Writer, Settings) {
     this.api = new Api(this.sign, () => this.settings.cookies, () => this.settings.userId);
     this.writer = new Writer(this.app.vault, ROOT, true, url => this.sign.fetchBinary(url));
     const collect = async () => {
-      if (this._inboxRunning || this._recoveringMedia) { new obsidian.Notice("已有收藏或媒体任务正在运行。"); return; }
+      if (this._inboxRunning || this._recoveringMedia || this._albumRunning) { new obsidian.Notice("已有收藏、专辑或媒体任务正在运行。"); return; }
       const status = new obsidian.Notice(`RedLink · ${SOURCE} · 正在检查…`, 0);
       const counts = result => `已保存 ${result.imported.length} 篇，跳过 ${result.skipped.length} 篇，失败 ${result.failures.length} 篇`;
       try {
@@ -429,7 +429,7 @@ function install(PluginClass, obsidian, Sign, Api, Writer, Settings) {
     };
     let settingsTab;
     const login = async () => {
-      if (this._inboxRunning || this._recoveringMedia) { new obsidian.Notice("请等待当前任务结束再登录。"); return; }
+      if (this._inboxRunning || this._recoveringMedia || this._albumRunning) { new obsidian.Notice("请等待当前任务结束再登录。"); return; }
       const tab = new Settings(this.app, this);
       tab.display = () => settingsTab?.display();
       try { await tab.openLogin(); }
@@ -477,6 +477,59 @@ function install(PluginClass, obsidian, Sign, Api, Writer, Settings) {
     this.addCommand({ id: "recover-article-media", name: "补取当前文章的媒体", callback: recover });
     this.addCommand({ id: "preview-title-renames", name: "恢复已保留笔记的标题（先预览）", callback: preview });
     const plugin = this;
+    const albumHelpers = { parseYaml: obsidian.parseYaml, existingIds, excludedIds, availablePath,
+      displayTitle, remoteReason, idOf, assertNoCredentials, ROOT, INBOX };
+    let selectedAlbum = "", albumMessage = "专辑目录只在你主动刷新时获取。", albumStatus;
+    const showAlbumStatus = text => {
+      albumMessage = text;
+      if (albumStatus?.isConnected) albumStatus.setText(text);
+    };
+    const albumAction = async albumId => {
+      if (!Albums) return;
+      if (plugin._inboxRunning || plugin._recoveringMedia || plugin._albumRunning) {
+        new obsidian.Notice("已有收藏、专辑或媒体任务正在运行。"); return;
+      }
+      const notice = new obsidian.Notice(albumId ? "正在同步完整专辑…" : "正在刷新收藏专辑目录…", 0);
+      const update = result => {
+        const message = `已检查 ${result.checked || 0} 篇，保存 ${result.imported || 0} 篇，跳过 ${result.skipped || 0} 篇，失败 ${result.failed || 0} 篇。`;
+        notice.setMessage(message);
+        showAlbumStatus(message);
+      };
+      try {
+        if (albumId) {
+          const result = await Albums.syncAlbum(plugin, albumId, albumHelpers, update);
+          update(result);
+          new obsidian.Notice("本次专辑任务已结束。请查看专辑的成员遍历状态。", 8000);
+        } else {
+          const index = await Albums.syncAlbums(plugin, albumHelpers);
+          showAlbumStatus(`已保存 ${index.albums.length} 个专辑。选择后可同步完整专辑。`);
+          new obsidian.Notice(albumMessage);
+        }
+      } catch (error) {
+        const message = String(error?.message || "");
+        // Only engine-owned messages are shown. Raw transport failures may contain authenticated URLs.
+        showAlbumStatus(/^(?:专辑|请先|已有|登录状态|平台限制|来源请求|请求超时|插件或|同步已|本地|账号|当前账号)/.test(message)
+          ? message : "专辑操作未完成，请检查登录状态、网络和本地目录后手动重试。");
+        new obsidian.Notice(albumMessage, 10000);
+      } finally {
+        notice.hide();
+        if (!plugin._inboxUnloaded && settingsTab?.containerEl.isConnected) settingsTab.display();
+      }
+    };
+    if (Albums) {
+      this.addCommand({ id: "sync-albums", name: "刷新收藏专辑列表", callback: () => albumAction() });
+      const requestAlbum = request => {
+        if (!request || Array.isArray(request) || typeof request !== "object" ||
+            Object.keys(request).length !== 1 || typeof request.albumId !== "string" ||
+            !/^[a-zA-Z0-9_-]{1,128}$/.test(request.albumId)) {
+          new obsidian.Notice("专辑请求格式无效，请提供有效的 albumId。"); return;
+        }
+        void albumAction(request.albumId);
+      };
+      if (this.app.workspace?.on && this.registerEvent) {
+        this.registerEvent(this.app.workspace.on("redlink-shiguang:sync-album-request", requestAlbum));
+      }
+    }
     settingsTab = new class extends obsidian.PluginSettingTab {
       display() {
         const container = this.containerEl;
@@ -490,6 +543,43 @@ function install(PluginClass, obsidian, Sign, Api, Writer, Settings) {
         new obsidian.Setting(container).setName("获取新收藏")
           .setDesc("每批最多尝试 20 篇新收藏，保存到 Inbox。")
           .addButton(button => button.setButtonText("获取新收藏（最多20篇）").onClick(collect));
+        if (Albums) {
+          const generation = (this.albumGeneration || 0) + 1;
+          this.albumGeneration = generation;
+          new obsidian.Setting(container).setName("小红书收藏专辑")
+            .setDesc("先刷新你账号中的专辑目录，再选择要完整同步的专辑。")
+            .addButton(button => button.setButtonText("刷新收藏专辑列表").onClick(() => albumAction()));
+          const albumArea = container.createDiv();
+          albumStatus = container.createEl("p", { text: albumMessage, attr: { role: "status" } });
+          new obsidian.Setting(container).setName("中断专辑同步")
+            .setDesc("保留已经保存的文章与成员，下次可重新分页并跳过本地文章。")
+            .addButton(button => button.setButtonText("停止当前专辑任务").onClick(() => {
+              if (!plugin._albumRunning) { new obsidian.Notice("当前没有专辑任务。"); return; }
+              plugin._albumCancel = true;
+              showAlbumStatus("正在停止专辑任务，已保存内容会保留。");
+            }));
+          void Albums.readIndex(plugin).then(index => {
+            if (plugin._inboxUnloaded || this.albumGeneration !== generation) return;
+            const albums = index?.albums || [];
+            if (!albums.length) { albumArea.createEl("p", { text: "尚无本地专辑目录。" }); return; }
+            if (!albums.some(album => album.id === selectedAlbum)) selectedAlbum = albums[0].id;
+            new obsidian.Setting(albumArea).setName("选择收藏专辑")
+              .addDropdown(dropdown => {
+                for (const album of albums) dropdown.addOption(album.id, `${album.name} · ${album.id}`);
+                dropdown.setValue(selectedAlbum).onChange(value => { selectedAlbum = value; });
+              })
+              .addButton(button => button.setButtonText("同步完整专辑").onClick(() => albumAction(selectedAlbum)));
+            for (const album of albums) {
+              albumArea.createEl("p", { text: `${album.name} · 已确认 ${album.noteIds.length} 篇` +
+                (album.remoteTotal === null ? "" : ` / 来源总数 ${album.remoteTotal}`) +
+                (album.membershipComplete ? " · 成员分页已遍历" : " · 成员分页尚未完整遍历") });
+            }
+          }).catch(() => {
+            if (this.albumGeneration === generation && !plugin._inboxUnloaded) {
+              albumArea.createEl("p", { text: "专辑索引暂不可读。原文件已保留，请检查目录或索引格式。" });
+            }
+          });
+        }
         new obsidian.Setting(container).setName("当前文章媒体")
           .setDesc("打开 Inbox 或 Bookmarks 中的文章，再补取其待获取媒体。")
           .addButton(button => button.setButtonText("补取当前文章的媒体").onClick(recover));
@@ -501,4 +591,5 @@ function install(PluginClass, obsidian, Sign, Api, Writer, Settings) {
   };
 }
 
-module.exports = { mediaBody, assertNoCredentials, install };
+module.exports = { mediaBody, assertNoCredentials, install, existingIds, excludedIds, availablePath,
+  displayTitle, remoteReason, idOf, ROOT, INBOX };
