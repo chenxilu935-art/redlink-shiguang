@@ -15,8 +15,10 @@ function install(Api, normalizeNote) {
     const body = raw && (Array.isArray(raw.boards) || Array.isArray(raw.notes) || Array.isArray(raw.items))
       ? raw : raw?.data && typeof raw.data === "object" ? raw.data : raw;
     const more = body?.has_more ?? body?.hasMore ?? raw?.has_more ?? raw?.hasMore;
-    if (!body || ![true, false, 0, 1].includes(more)) throw new Error("专辑分页响应无法确认完整性。");
-    return { body, more: Boolean(more) };
+    if (!body || (more != null && ![true, false, 0, 1].includes(more))) {
+      throw new Error("专辑分页响应无法确认完整性。");
+    }
+    return { body, more: more == null ? null : Boolean(more) };
   }
 
   Api.prototype.fetchAlbums = async function (page = 1, userId = this.getUserId()) {
@@ -38,6 +40,7 @@ function install(Api, normalizeNote) {
     if (cursor) parameters.cursor = cursor;
     else parameters.page = 1;
     const { body, more } = await request(this, "/api/sns/web/v1/board/note", parameters);
+    if (more === null) throw new Error("专辑分页响应无法确认完整性。");
     const notes = body.notes ?? body.items;
     if (!Array.isArray(notes)) throw new Error("专辑成员响应格式异常。");
     const items = notes.map(entry => {

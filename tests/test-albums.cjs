@@ -44,8 +44,11 @@ test("surface the failed stage and fixed reason, never credential-bearing transp
   try { await syncAlbums(env.plugin, env.helpers); } catch (error) { failure = error; }
   assert.match(errorMessage(failure), /无法获取.*HTTP 406/);
   assert.ok(!errorMessage(failure).includes("SECRET"));
+  failure.message = "SECRET";
+  assert.match(errorMessage(failure), /无法获取.*HTTP 406/);
   assert.equal(env.disk(), null);
   assert.ok(!errorMessage(Error("无法 SECRET https://source.invalid")).includes("SECRET"));
+  assert.ok(!errorMessage({ albumStage: "fetch", albumReason: "SECRET" }).includes("SECRET"));
   env.plugin.api.getMe = async () => { throw Error("HTTP 401 Cookie: SECRET"); };
   try { await syncAlbums(env.plugin, env.helpers); } catch (error) { failure = error; }
   assert.match(errorMessage(failure), /无法验证.*登录/);
@@ -55,6 +58,25 @@ test("surface the failed stage and fixed reason, never credential-bearing transp
   try { await syncAlbums(env.plugin, env.helpers); } catch (error) { failure = error; }
   assert.match(errorMessage(failure), /无法保存.*空间不足/);
   assert.ok(!errorMessage(failure).includes("SECRET"));
+});
+
+test("unknown directory pagination retains valid albums without claiming a complete list", async () => {
+  const env = setup();
+  await syncAlbums(env.plugin, env.helpers);
+  await syncAlbum(env.plugin, "board-one", env.helpers);
+  const before = await readIndex(env.plugin);
+  env.calls.lists.length = 0;
+  env.plugin.api.fetchAlbums = async page => {
+    env.calls.lists.push(page);
+    return { items: [{ id: "board-two", name: "另一虚构专辑", remoteTotal: null }], hasMore: null };
+  };
+  const partial = await syncAlbums(env.plugin, env.helpers);
+  assert.equal(partial.albumListComplete, false);
+  assert.deepEqual(env.calls.lists, [1]);
+  assert.ok(partial.albums.some(album => album.id === "board-two"));
+  assert.deepEqual(partial.albums.find(album => album.id === "board-one"), before.albums[0]);
+  env.plugin.api.fetchAlbums = async () => ({ items: [], hasMore: false });
+  assert.equal((await syncAlbums(env.plugin, env.helpers)).albumListComplete, true);
 });
 
 test("full selected album exceeds twenty and incrementally skips local/excluded notes", async () => {

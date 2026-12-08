@@ -24,10 +24,10 @@ test("verified board routes use the session throttle and verified account, witho
   assert.equal(notes.items[0].id, "a".repeat(24));
   assert.equal(throttles, 2);
   api.sign.request = async () => ({ boards: [] });
-  await assert.rejects(api.fetchAlbums(), /完整性/);
+  assert.equal((await api.fetchAlbums()).hasMore, null);
 });
 
-test("prefer the upstream top-level list and refuse missing pagination evidence", async () => {
+test("keep validated directory data with unknown pagination and still reject refused or malformed responses", async () => {
   class Api {}
   install(Api, value => value);
   const api = new Api();
@@ -38,8 +38,18 @@ test("prefer the upstream top-level list and refuse missing pagination evidence"
     boards: [{ id: "board", name: "虚构" }], data: { unrelated: true }, has_more: false
   }) };
   assert.equal((await api.fetchAlbums()).items.length, 1);
-  api.sign.request = async () => ({ boards: [] });
+  api.sign.request = async () => ({ boards: [{ id: "board", name: "虚构" }] });
+  const partial = await api.fetchAlbums();
+  assert.equal(partial.items.length, 1);
+  assert.equal(partial.hasMore, null);
+  api.sign.request = async () => ({ unrelated: [] });
+  await assert.rejects(api.fetchAlbums(), /格式/);
+  api.sign.request = async () => ({ boards: [], has_more: "unknown" });
   await assert.rejects(api.fetchAlbums(), /完整性/);
+  api.sign.request = async () => ({ notes: [] });
+  await assert.rejects(api.fetchAlbumNotes("board", null), /完整性/);
+  api.sign.request = async () => { throw Error("HTTP 406"); };
+  await assert.rejects(api.fetchAlbums(), /HTTP 406/);
 });
 
 test("built plugin registers the album command and guarded Workspace request without startup requests", async () => {

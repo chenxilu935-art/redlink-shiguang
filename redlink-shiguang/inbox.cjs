@@ -502,7 +502,9 @@ function install(PluginClass, obsidian, Sign, Api, Writer, Settings, Albums) {
           new obsidian.Notice("本次专辑任务已结束。请查看专辑的成员遍历状态。", 8000);
         } else {
           const index = await Albums.syncAlbums(plugin, albumHelpers);
-          showAlbumStatus(`已保存 ${index.albums.length} 个专辑。选择后可同步完整专辑。`);
+          showAlbumStatus(`已保存 ${index.albums.length} 个专辑。` + (index.albumListComplete
+            ? "专辑目录分页已完成，选择后可同步完整专辑。"
+            : "来源未提供完整分页状态，目录尚未完整确认；可选择已获取的专辑。"));
           new obsidian.Notice(albumMessage);
         }
       } catch (error) {

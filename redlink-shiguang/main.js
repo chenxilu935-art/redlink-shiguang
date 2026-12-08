@@ -251,22 +251,16 @@ function safeReason(error) {
   return "操作未完成，请检查网络、登录状态和目录后重试。";
 }
 
+const publicErrors = new WeakMap();
+
 function failure(stage, error) {
   const result = new Error((STAGES[stage] || "") + safeReason(error));
-  result.albumStage = stage;
-  result.albumReason = safeReason(error);
+  publicErrors.set(result, result.message);
   return result;
 }
 
 function errorMessage(error) {
-  // Reconstruct only a finite reason, never forward a raw error based on a Chinese prefix.
-  if (STAGES[error?.albumStage]) {
-    const wrapped = { message: error.albumReason };
-    const allowed = [...SAFE_REASONS].includes(error.albumReason) ||
-      /^(平台拒绝了当前请求（HTTP 406），尚未取得专辑数据，请稍后重试。|平台未接受当前登录或访问权限，请重新核对登录。|平台限制了请求频率，请稍后重试。|来源返回 HTTP \d{3}，请稍后重试。|请求超时，请稍后重试。|本地文件访问被拒绝，请检查目录权限。|磁盘空间不足，请检查可用空间。|索引路径被同名文件或文件夹占用。|本地目录在操作期间发生变化，请核对目录。|操作未完成，请检查网络、登录状态和目录后重试。)$/.test(error.albumReason || "");
-    return STAGES[error.albumStage] + (allowed ? wrapped.message : safeReason(null));
-  }
-  return safeReason(error);
+  return publicErrors.get(error) || safeReason(error);
 }
 
 function parseIndex(text) {
@@ -378,13 +372,14 @@ async function syncAlbums(plugin, helpers, onProgress = () => {}) {
   try {
     let pageNumber = 1;
     const seen = new Set();
+    job.data.albumListComplete = false;
     do {
       job.check();
       stage = "fetch";
       const page = await plugin.api.fetchAlbums(pageNumber, job.userId);
       job.check();
       stage = "parse";
-      if (!page || !Array.isArray(page.items) || typeof page.hasMore !== "boolean") throw Error("专辑列表分页响应异常。");
+      if (!page || !Array.isArray(page.items) || ![true, false, null].includes(page.hasMore)) throw Error("专辑列表分页响应异常。");
       let added = 0;
       for (const offered of page.items) {
         if (!albumId(offered?.id) || typeof offered.name !== "string" || !offered.name.trim()) throw Error("专辑元数据无效，已保留现有索引。");
@@ -401,10 +396,11 @@ async function syncAlbums(plugin, helpers, onProgress = () => {}) {
         if (album.remoteTotal !== null && album.remoteTotal !== album.noteIds.length) album.membershipComplete = false;
       }
       stage = "save";
+      job.data.albumListComplete = page.hasMore === false;
       await job.save();
       stage = "parse";
       onProgress({ checked: seen.size, pages: pageNumber, phase: "albums" });
-      if (!page.hasMore) break;
+      if (page.hasMore !== true) break;
       if (!added) throw Error("专辑列表分页没有新记录，已停止。");
       pageNumber++;
     } while (true);
@@ -1005,7 +1001,9 @@ function install(PluginClass, obsidian, Sign, Api, Writer, Settings, Albums) {
           new obsidian.Notice("本次专辑任务已结束。请查看专辑的成员遍历状态。", 8000);
         } else {
           const index = await Albums.syncAlbums(plugin, albumHelpers);
-          showAlbumStatus(`已保存 ${index.albums.length} 个专辑。选择后可同步完整专辑。`);
+          showAlbumStatus(`已保存 ${index.albums.length} 个专辑。` + (index.albumListComplete
+            ? "专辑目录分页已完成，选择后可同步完整专辑。"
+            : "来源未提供完整分页状态，目录尚未完整确认；可选择已获取的专辑。"));
           new obsidian.Notice(albumMessage);
         }
       } catch (error) {
@@ -1619,8 +1617,10 @@ function install(Api, normalizeNote) {
     const body = raw && (Array.isArray(raw.boards) || Array.isArray(raw.notes) || Array.isArray(raw.items))
       ? raw : raw?.data && typeof raw.data === "object" ? raw.data : raw;
     const more = body?.has_more ?? body?.hasMore ?? raw?.has_more ?? raw?.hasMore;
-    if (!body || ![true, false, 0, 1].includes(more)) throw new Error("专辑分页响应无法确认完整性。");
-    return { body, more: Boolean(more) };
+    if (!body || (more != null && ![true, false, 0, 1].includes(more))) {
+      throw new Error("专辑分页响应无法确认完整性。");
+    }
+    return { body, more: more == null ? null : Boolean(more) };
   }
 
   Api.prototype.fetchAlbums = async function (page = 1, userId = this.getUserId()) {
@@ -1642,6 +1642,7 @@ function install(Api, normalizeNote) {
     if (cursor) parameters.cursor = cursor;
     else parameters.page = 1;
     const { body, more } = await request(this, "/api/sns/web/v1/board/note", parameters);
+    if (more === null) throw new Error("专辑分页响应无法确认完整性。");
     const notes = body.notes ?? body.items;
     if (!Array.isArray(notes)) throw new Error("专辑成员响应格式异常。");
     const items = notes.map(entry => {

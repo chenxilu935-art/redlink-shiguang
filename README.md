@@ -4,7 +4,7 @@
 
 ## 安装与使用
 
-1. 从 [1.6.1 专辑故障提示修复预发布](https://github.com/chenxilu935-art/redlink-shiguang/releases/tag/v1.6.1) 下载安装 ZIP。解压到目标 Vault 的 `.obsidian/plugins/redlink-shiguang/`，在桌面 Obsidian 的「第三方插件」中启用。更新时保留原有 `data.json`。
+1. 从 [1.6.2 专辑目录分页修复预发布](https://github.com/chenxilu935-art/redlink-shiguang/releases/tag/v1.6.2) 下载安装 ZIP。解压到目标 Vault 的 `.obsidian/plugins/redlink-shiguang/`，在桌面 Obsidian 的「第三方插件」中启用。更新时保留原有 `data.json`。
 2. 点击插件齿轮进入原生设置，也可从命令面板运行「登录小红书」和「获取新收藏（最多20篇）」。
 3. 收藏写入 `小红书raw/RedNote/Inbox`，本地媒体使用 `小红书raw/RedNote/Cache`。打开 Inbox 或 Bookmarks 中的文章后，可用「补取当前文章的媒体」获取待下载内容。
 
@@ -28,7 +28,7 @@ node --test tests/test-*.cjs
 
 设置页先「刷新收藏专辑列表」，再选择目标并「同步完整专辑」。目录刷新只读取专辑目录。普通收藏仍每批最多尝试 20 篇，专辑同步没有 20 篇或固定页数的总量上限。所有请求串行并沿用上游 30 秒间隔。可停止任务，已经落盘的文章会保留。
 
-接口取自 [RedLink 固定版本源码](https://github.com/boaleiyt/redlink/blob/56f6dc1e343d55a28437ce6ab174acdd1aeeca2c/main.js) 的 `fetchBoards` 和 `fetchBoardNotes`。专辑 ID、名称及成员 ID 来自当前登录账号可访问的分页。上游未确认总数字段，因此 `remoteTotal` 为 `null`。真实平台可能限制可访问成员，分页缺失或错误会中止。此版本经过模拟验证，仍需真实账号验收。
+接口取自 [RedLink 固定版本源码](https://github.com/boaleiyt/redlink/blob/56f6dc1e343d55a28437ce6ab174acdd1aeeca2c/main.js) 的 `fetchBoards` 和 `fetchBoardNotes`。专辑 ID、名称及成员 ID 来自当前登录账号可访问的分页。上游未确认总数字段，因此 `remoteTotal` 为 `null`。目录返回有效专辑但缺少分页标记时，保留本页数据，索引顶层 `albumListComplete` 为 `false`，停止继续请求；明确返回结束标记后才为 `true`。成员分页仍需明确的结束证据。平台拒绝请求会单独报告，已有数据保留。
 
 再次同步从首页检查成员和变化，以 Inbox、Bookmarks 和排除名单中的原帖 ID 去重。文章和标签沿用原文件，只下载新增文章。网络失败、失效登录或停止时记录已确认成员及进度；再次主动同步从首页重新分页，跳过已下载内容。暂时未返回的专辑会保留。完整成员遍历成功后更新成员快照，部分下载失败单独标记。
 
