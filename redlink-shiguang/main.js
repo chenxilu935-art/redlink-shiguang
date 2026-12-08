@@ -201,6 +201,73 @@ const INDEX_PATH = ROOT + "/albums.json";
 const albumId = value => typeof value === "string" && /^[a-zA-Z0-9_-]{1,128}$/.test(value);
 const noteId = value => typeof value === "string" && /^[a-f0-9]{24}$/.test(value);
 const now = () => new Date().toISOString();
+const STAGES = {
+  account: "无法验证小红书账号。",
+  read: "无法读取专辑索引。",
+  fetch: "无法获取收藏专辑目录。",
+  parse: "无法解析收藏专辑目录。",
+  save: "无法保存专辑索引。"
+};
+const SAFE_REASONS = new Set([
+  "请先登录小红书。",
+  "登录状态已变化，请重新登录后同步。",
+  "当前账号与 albums.json 所属账号不同。请先保留旧索引并切回对应账号，或在独立 Vault 同步。",
+  "专辑索引格式无法读取，原文件已保留。",
+  "专辑索引格式不支持，请先检查 albums.json，原文件已保留。",
+  "专辑索引需要桌面文件系统 Vault。",
+  "专辑索引路径无效。",
+  "专辑索引不能是链接。",
+  "专辑索引目录超出 Vault。",
+  "专辑索引在同步期间已被修改，请重新发起同步。",
+  "专辑分页响应无法确认完整性。",
+  "专辑目录响应格式异常。",
+  "专辑身份或名称缺失。",
+  "专辑列表分页响应异常。",
+  "专辑元数据无效，已保留现有索引。",
+  "专辑列表分页没有新记录，已停止。",
+  "专辑成员响应格式异常。",
+  "专辑成员缺少原帖 ID。",
+  "无效的专辑 ID。",
+  "尚未找到这个专辑，请先刷新收藏专辑列表。",
+  "已有收藏或媒体任务正在运行。",
+  "插件或登录状态已变化，请重新发起同步。",
+  "已取消专辑同步。"
+]);
+
+function safeReason(error) {
+  if (SAFE_REASONS.has(error?.message)) return error.message;
+  const http = /^HTTP (\d{3})\b/.exec(error?.message || "");
+  if (http) {
+    if (http[1] === "406") return "平台拒绝了当前请求（HTTP 406），尚未取得专辑数据，请稍后重试。";
+    if (http[1] === "401" || http[1] === "403") return "平台未接受当前登录或访问权限，请重新核对登录。";
+    if (http[1] === "429") return "平台限制了请求频率，请稍后重试。";
+    return "来源返回 HTTP " + http[1] + "，请稍后重试。";
+  }
+  if (error?.name === "TimeoutError") return "请求超时，请稍后重试。";
+  if (error?.code === "EACCES" || error?.code === "EPERM") return "本地文件访问被拒绝，请检查目录权限。";
+  if (error?.code === "ENOSPC") return "磁盘空间不足，请检查可用空间。";
+  if (error?.code === "EISDIR" || error?.code === "ENOTDIR") return "索引路径被同名文件或文件夹占用。";
+  if (error?.code === "ENOENT") return "本地目录在操作期间发生变化，请核对目录。";
+  return "操作未完成，请检查网络、登录状态和目录后重试。";
+}
+
+function failure(stage, error) {
+  const result = new Error((STAGES[stage] || "") + safeReason(error));
+  result.albumStage = stage;
+  result.albumReason = safeReason(error);
+  return result;
+}
+
+function errorMessage(error) {
+  // Reconstruct only a finite reason, never forward a raw error based on a Chinese prefix.
+  if (STAGES[error?.albumStage]) {
+    const wrapped = { message: error.albumReason };
+    const allowed = [...SAFE_REASONS].includes(error.albumReason) ||
+      /^(平台拒绝了当前请求（HTTP 406），尚未取得专辑数据，请稍后重试。|平台未接受当前登录或访问权限，请重新核对登录。|平台限制了请求频率，请稍后重试。|来源返回 HTTP \d{3}，请稍后重试。|请求超时，请稍后重试。|本地文件访问被拒绝，请检查目录权限。|磁盘空间不足，请检查可用空间。|索引路径被同名文件或文件夹占用。|本地目录在操作期间发生变化，请核对目录。|操作未完成，请检查网络、登录状态和目录后重试。)$/.test(error.albumReason || "");
+    return STAGES[error.albumStage] + (allowed ? wrapped.message : safeReason(null));
+  }
+  return safeReason(error);
+}
 
 function parseIndex(text) {
   if (text === null) return null;
@@ -270,11 +337,13 @@ async function start(plugin) {
   plugin._albumCancel = false;
   const cookies = plugin.settings.cookies;
   const current = () => !plugin._inboxUnloaded && plugin.settings.cookies === cookies;
+  let stage = "account";
   try {
     if (!cookies) throw Error("请先登录小红书。");
     const userId = (await plugin.api.getMe())?.userId;
     if (typeof userId !== "string" || !userId || !current()) throw Error("登录状态已变化，请重新登录后同步。");
     const accountKey = "sha256:" + require("node:crypto").createHash("sha256").update(userId).digest("hex");
+    stage = "read";
     const io = indexIO(plugin);
     let previous = await io.read();
     const data = parseIndex(previous) || { schemaVersion: 1, accountKey, updatedAt: now(), albums: [] };
@@ -294,8 +363,7 @@ async function start(plugin) {
     return { data, userId, check, save };
   } catch (error) {
     plugin._albumRunning = false;
-    if (/^(请先登录|登录状态已变化|当前账号与 albums.json|专辑索引格式|专辑索引需要)/.test(error?.message || "")) throw error;
-    throw Error("无法验证账号或读取专辑索引，请检查登录状态和本地 albums.json。");
+    throw failure(stage, error);
   }
 }
 
@@ -306,13 +374,16 @@ function pageCheck(page, cursors) {
 
 async function syncAlbums(plugin, helpers, onProgress = () => {}) {
   const job = await start(plugin);
+  let stage = "fetch";
   try {
     let pageNumber = 1;
     const seen = new Set();
     do {
       job.check();
+      stage = "fetch";
       const page = await plugin.api.fetchAlbums(pageNumber, job.userId);
       job.check();
+      stage = "parse";
       if (!page || !Array.isArray(page.items) || typeof page.hasMore !== "boolean") throw Error("专辑列表分页响应异常。");
       let added = 0;
       for (const offered of page.items) {
@@ -329,7 +400,9 @@ async function syncAlbums(plugin, helpers, onProgress = () => {}) {
         if (Number.isSafeInteger(offered.remoteTotal) && offered.remoteTotal >= 0) album.remoteTotal = offered.remoteTotal;
         if (album.remoteTotal !== null && album.remoteTotal !== album.noteIds.length) album.membershipComplete = false;
       }
+      stage = "save";
       await job.save();
+      stage = "parse";
       onProgress({ checked: seen.size, pages: pageNumber, phase: "albums" });
       if (!page.hasMore) break;
       if (!added) throw Error("专辑列表分页没有新记录，已停止。");
@@ -337,7 +410,7 @@ async function syncAlbums(plugin, helpers, onProgress = () => {}) {
     } while (true);
     return job.data;
   } catch (error) {
-    throw Error("无法完成专辑目录更新。" + helpers.remoteReason(error));
+    throw failure(stage, error);
   } finally { plugin._albumRunning = false; }
 }
 
@@ -421,7 +494,7 @@ async function syncAlbum(plugin, id, helpers, onProgress = () => {}) {
   } finally { plugin._albumRunning = false; }
 }
 
-module.exports = { INDEX_PATH, parseIndex, readIndex, syncAlbums, syncAlbum };
+module.exports = { INDEX_PATH, parseIndex, readIndex, syncAlbums, syncAlbum, errorMessage };
 
 return module.exports;
 })();
@@ -936,10 +1009,8 @@ function install(PluginClass, obsidian, Sign, Api, Writer, Settings, Albums) {
           new obsidian.Notice(albumMessage);
         }
       } catch (error) {
-        const message = String(error?.message || "");
         // Only engine-owned messages are shown. Raw transport failures may contain authenticated URLs.
-        showAlbumStatus(/^(?:专辑|请先|已有|登录状态|平台限制|来源请求|请求超时|插件或|同步已|本地|账号|当前账号)/.test(message)
-          ? message : "专辑操作未完成，请检查登录状态、网络和本地目录后手动重试。");
+        showAlbumStatus(Albums.errorMessage(error));
         new obsidian.Notice(albumMessage, 10000);
       } finally {
         notice.hide();
@@ -1543,7 +1614,10 @@ function install(Api, normalizeNote) {
       encodeURIComponent(key) + "=" + encodeURIComponent(value)).join("&");
     const resource = route + "?" + query;
     const raw = await api.sign.request(resource, "https://edith.xiaohongshu.com" + resource, "GET", undefined, cookies);
-    const body = raw?.data && typeof raw.data === "object" ? raw.data : raw;
+    // SignManager already unwraps the transport. Prefer the payload carrying the actual list,
+    // as the upstream implementation does, before considering a nested compatibility wrapper.
+    const body = raw && (Array.isArray(raw.boards) || Array.isArray(raw.notes) || Array.isArray(raw.items))
+      ? raw : raw?.data && typeof raw.data === "object" ? raw.data : raw;
     const more = body?.has_more ?? body?.hasMore ?? raw?.has_more ?? raw?.hasMore;
     if (!body || ![true, false, 0, 1].includes(more)) throw new Error("专辑分页响应无法确认完整性。");
     return { body, more: Boolean(more) };

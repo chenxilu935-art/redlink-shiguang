@@ -4,7 +4,7 @@
 
 ## 安装与使用
 
-1. 从 [1.6.0 专辑同步预发布](https://github.com/chenxilu935-art/redlink-shiguang/releases/tag/v1.6.0) 下载安装 ZIP。解压到目标 Vault 的 `.obsidian/plugins/redlink-shiguang/`，在桌面 Obsidian 的「第三方插件」中启用。更新时保留原有 `data.json`。
+1. 从 [1.6.1 专辑故障提示修复预发布](https://github.com/chenxilu935-art/redlink-shiguang/releases/tag/v1.6.1) 下载安装 ZIP。解压到目标 Vault 的 `.obsidian/plugins/redlink-shiguang/`，在桌面 Obsidian 的「第三方插件」中启用。更新时保留原有 `data.json`。
 2. 点击插件齿轮进入原生设置，也可从命令面板运行「登录小红书」和「获取新收藏（最多20篇）」。
 3. 收藏写入 `小红书raw/RedNote/Inbox`，本地媒体使用 `小红书raw/RedNote/Cache`。打开 Inbox 或 Bookmarks 中的文章后，可用「补取当前文章的媒体」获取待下载内容。
 

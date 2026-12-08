@@ -2,6 +2,7 @@
 const assert = require("node:assert/strict");
 const { test } = require("node:test");
 const { syncAlbums, syncAlbum, readIndex, parseIndex } = require("../redlink-shiguang/albums.cjs");
+const { errorMessage } = require("../redlink-shiguang/albums.cjs");
 const idAt = number => number.toString(16).padStart(24, "0");
 function setup(count = 43) {
   let disk = null;
@@ -35,6 +36,26 @@ function setup(count = 43) {
   };
   return { plugin, helpers, local, excluded, calls, disk: () => disk, setDisk: value => { disk = value; } };
 }
+
+test("surface the failed stage and fixed reason, never credential-bearing transport text", async () => {
+  const env = setup();
+  env.plugin.api.fetchAlbums = async () => { throw Error("HTTP 406 https://source.invalid/?token=SECRET Cookie: SECRET"); };
+  let failure;
+  try { await syncAlbums(env.plugin, env.helpers); } catch (error) { failure = error; }
+  assert.match(errorMessage(failure), /无法获取.*HTTP 406/);
+  assert.ok(!errorMessage(failure).includes("SECRET"));
+  assert.equal(env.disk(), null);
+  assert.ok(!errorMessage(Error("无法 SECRET https://source.invalid")).includes("SECRET"));
+  env.plugin.api.getMe = async () => { throw Error("HTTP 401 Cookie: SECRET"); };
+  try { await syncAlbums(env.plugin, env.helpers); } catch (error) { failure = error; }
+  assert.match(errorMessage(failure), /无法验证.*登录/);
+  env.plugin.api.getMe = async () => ({ userId: "fictional-account" });
+  env.plugin.api.fetchAlbums = async () => ({ items: [], hasMore: false });
+  env.plugin._albumIO.write = async () => { const error = Error("SECRET"); error.code = "ENOSPC"; throw error; };
+  try { await syncAlbums(env.plugin, env.helpers); } catch (error) { failure = error; }
+  assert.match(errorMessage(failure), /无法保存.*空间不足/);
+  assert.ok(!errorMessage(failure).includes("SECRET"));
+});
 
 test("full selected album exceeds twenty and incrementally skips local/excluded notes", async () => {
   const env = setup();

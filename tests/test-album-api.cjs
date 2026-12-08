@@ -27,6 +27,21 @@ test("verified board routes use the session throttle and verified account, witho
   await assert.rejects(api.fetchAlbums(), /完整性/);
 });
 
+test("prefer the upstream top-level list and refuse missing pagination evidence", async () => {
+  class Api {}
+  install(Api, value => value);
+  const api = new Api();
+  api.throttle = async () => {};
+  api.getCookies = () => "TEST_ONLY";
+  api.getUserId = () => "test-account";
+  api.sign = { request: async () => ({
+    boards: [{ id: "board", name: "虚构" }], data: { unrelated: true }, has_more: false
+  }) };
+  assert.equal((await api.fetchAlbums()).items.length, 1);
+  api.sign.request = async () => ({ boards: [] });
+  await assert.rejects(api.fetchAlbums(), /完整性/);
+});
+
 test("built plugin registers the album command and guarded Workspace request without startup requests", async () => {
   process.env.REDLINK_PLUGIN_DIR = require("node:path").resolve(__dirname, "../redlink-shiguang");
   const { loadPlugin, memoryVault } = require("./harness.cjs");

@@ -10,7 +10,10 @@ function install(Api, normalizeNote) {
       encodeURIComponent(key) + "=" + encodeURIComponent(value)).join("&");
     const resource = route + "?" + query;
     const raw = await api.sign.request(resource, "https://edith.xiaohongshu.com" + resource, "GET", undefined, cookies);
-    const body = raw?.data && typeof raw.data === "object" ? raw.data : raw;
+    // SignManager already unwraps the transport. Prefer the payload carrying the actual list,
+    // as the upstream implementation does, before considering a nested compatibility wrapper.
+    const body = raw && (Array.isArray(raw.boards) || Array.isArray(raw.notes) || Array.isArray(raw.items))
+      ? raw : raw?.data && typeof raw.data === "object" ? raw.data : raw;
     const more = body?.has_more ?? body?.hasMore ?? raw?.has_more ?? raw?.hasMore;
     if (!body || ![true, false, 0, 1].includes(more)) throw new Error("专辑分页响应无法确认完整性。");
     return { body, more: Boolean(more) };

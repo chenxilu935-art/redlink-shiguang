@@ -506,10 +506,8 @@ function install(PluginClass, obsidian, Sign, Api, Writer, Settings, Albums) {
           new obsidian.Notice(albumMessage);
         }
       } catch (error) {
-        const message = String(error?.message || "");
         // Only engine-owned messages are shown. Raw transport failures may contain authenticated URLs.
-        showAlbumStatus(/^(?:专辑|请先|已有|登录状态|平台限制|来源请求|请求超时|插件或|同步已|本地|账号|当前账号)/.test(message)
-          ? message : "专辑操作未完成，请检查登录状态、网络和本地目录后手动重试。");
+        showAlbumStatus(Albums.errorMessage(error));
         new obsidian.Notice(albumMessage, 10000);
       } finally {
         notice.hide();
